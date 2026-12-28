@@ -11,11 +11,11 @@
 | OBS SDK | 31.1.1 |
 | Platforms | macOS (arm64, x86_64), Windows (x64), Linux (x86_64) |
 | License | TBD (Open Source) |
-| Dependencies | IXWebSocket (WebSocket), nlohmann/json (JSON), OpenSSL (TLS) |
+| Dependencies | IXWebSocket (WebSocket), nlohmann/json (JSON), mbedTLS (TLS on macOS/Windows), OpenSSL (TLS on Linux) |
 
 ## Features
 
-- Real-time speech-to-text using Soniox API (stt-rt-v4 model)
+- Real-time speech-to-text using Soniox API (stt-rt-v6 model)
 - OBS Source type - displays captions directly on screen
 - Built-in translation (Soniox one-way translation)
 - Audio source selection (any OBS audio input)
@@ -47,7 +47,7 @@ SonioxCaptionPlugIn/
 ### Prerequisites
 - CMake 3.28+
 - Xcode 16+ (macOS) / Visual Studio 2022 (Windows) / GCC 12+ (Linux)
-- OpenSSL (`brew install openssl` on macOS)
+- OpenSSL development package (Linux only; macOS/Windows use mbedTLS from obs-deps)
 
 ### macOS (Apple Silicon)
 
@@ -75,7 +75,6 @@ cmake --build --preset macos
 
 # CI에서는 Apple Silicon 런너에서 크로스컴파일:
 # - CMake preset: macos-ci-x86_64
-# - Intel Homebrew OpenSSL: /usr/local/opt/openssl@3
 # - xcodebuild -arch x86_64
 ```
 
@@ -119,7 +118,7 @@ cmake --build --preset ubuntu-x86_64
 │                         │         │          │  │
 │                         │         ▼          │  │
 │                         │ Soniox API Server  │  │
-│                         │ stt-rt-v4 model    │  │
+│                         │ stt-rt-v6 model    │  │
 │                         │         │          │  │
 │                         │         ▼          │  │
 │                         │ ┌────────────────┐ │  │
@@ -140,12 +139,16 @@ cmake --build --preset ubuntu-x86_64
 
 ## Soniox WebSocket Protocol
 
+### Authentication
+- Send the API key with the connection: `Authorization: Bearer <key>` header on the WebSocket upgrade request
+- `api_key` in the config message is deprecated; Soniox refuses it from 2027-01-15
+- A bad key does not fail the handshake. An error frame (`error_code: 401`) arrives after the connection opens
+
 ### Config Message (first message after connect)
 
 ```json
 {
-  "api_key": "...",
-  "model": "stt-rt-v4",
+  "model": "stt-rt-v6",
   "audio_format": "pcm_s16le",
   "sample_rate": 16000,
   "num_channels": 1,
@@ -182,7 +185,7 @@ cmake --build --preset ubuntu-x86_64
 - `text: "<end>"` → utterance complete (endpoint)
 
 ### Stop Signal
-- Send empty string `""` → Soniox stops processing
+- Send an empty **text** frame `""` → Soniox stops processing and answers `finished: true` (an empty binary frame is ignored)
 - Close WebSocket
 
 ## Key Dependencies
@@ -190,9 +193,10 @@ cmake --build --preset ubuntu-x86_64
 | Library | Version | Purpose | CMake Integration |
 |---------|---------|---------|-------------------|
 | OBS::libobs | 31.1.1 | OBS Plugin API | Auto-downloaded via buildspec.json |
-| IXWebSocket | v11.4.5 | WebSocket client (WSS) | FetchContent from GitHub |
+| IXWebSocket | v13.0.0 | WebSocket client (WSS) | FetchContent from GitHub |
 | nlohmann/json | v3.11.3 | JSON parsing | FetchContent from GitHub |
-| OpenSSL | 3.x | TLS for WSS | Homebrew on macOS |
+| mbedTLS | 3.6.x | TLS for WSS (macOS/Windows) | obs-deps |
+| OpenSSL | 3.x | TLS for WSS (Linux) | Distro package |
 
 ## Development Roadmap
 

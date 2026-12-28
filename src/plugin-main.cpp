@@ -40,6 +40,7 @@ OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
 static const char *SONIOX_URL = "wss://stt-rt.soniox.com/transcribe-websocket";
+static const char *SONIOX_MODEL = "stt-rt-v6";
 
 // 오디오가 이 시간 이상 전송되지 않으면 keepalive 전송 (Soniox는 무음/무전송 시 연결을 닫음)
 static constexpr int64_t KEEPALIVE_INTERVAL_MS = 5000;
@@ -47,6 +48,11 @@ static constexpr int64_t KEEPALIVE_INTERVAL_MS = 5000;
 // 끝점을 감지하지 못해 미완성 자막이 화면에 남는다
 static constexpr int64_t AUDIO_GAP_FINALIZE_MS = 1000;
 static constexpr int TICK_INTERVAL_MS = 250;
+// WebSocket ping 간격 — 다음 ping까지 pong이 없으면 끊긴 것으로 보고 재연결한다. 이게 없으면 Wi-Fi 전환처럼
+// 조용히 끊긴 연결을 TCP 타임아웃(수 분)까지 알아채지 못해 자막이 멈춰 있다.
+// 5초로 줄이지 말 것: 정상 연결도 pong이 7.5초까지 늦었다가 회복하는 것을 실측 — 5초에서는 살아날 연결을
+// 끊어 자막이 유실됐다
+static constexpr int PING_INTERVAL_SEC = 15;
 
 enum display_mode_t { DISPLAY_ORIGINAL = 0, DISPLAY_TRANSLATION = 1, DISPLAY_BOTH = 2 };
 
@@ -201,6 +207,14 @@ static const std::string &macos_root_ca_pem()
 	return pem;
 }
 #endif
+
+// API 키는 연결할 때 헤더로 보낸다 — 시작 메시지의 api_key 필드는 2027-01-15부터 Soniox가 거부
+static void configure_auth(ix::WebSocket *ws, const std::string &api_key)
+{
+	ix::WebSocketHttpHeaders headers;
+	headers["Authorization"] = "Bearer " + api_key;
+	ws->setExtraHeaders(headers);
+}
 
 static void configure_tls(ix::WebSocket *ws)
 {
@@ -606,8 +620,7 @@ static std::string build_config_json(const session_config &cfg)
 			      .count();
 
 	json config;
-	config["api_key"] = cfg.api_key;
-	config["model"] = "stt-rt-v5";
+	config["model"] = SONIOX_MODEL;
 	config["audio_format"] = "pcm_s16le";
 	config["sample_rate"] = 16000;
 	config["num_channels"] = 1;
@@ -713,7 +726,9 @@ static void start_captioning(soniox_caption_data *data)
 	data->websocket = std::make_unique<ix::WebSocket>();
 	ix::WebSocket *ws = data->websocket.get();
 	ws->setUrl(SONIOX_URL);
+	configure_auth(ws, data->session.api_key);
 	configure_tls(ws);
+	ws->setPingInterval(PING_INTERVAL_SEC);
 
 	// 자동 재연결: 끊어지면 3초 후 재시도 (Soniox error_message 수신 시 중단)
 	ws->enableAutomaticReconnection();
@@ -789,7 +804,10 @@ static void start_captioning(soniox_caption_data *data)
 	obs_log(LOG_INFO, "Caption started, waiting for connection...");
 }
 
-// ─── 연결 테스트 (오디오 없이, control_mutex 보유 상태에서 호출) ───
+// ─── 연결 테스트 (control_mutex 보유 상태에서 호출) ───
+// 실제 세션과 같은 설정과 무음 0.1초를 보내고 스트림을 끝낸다. 서버가 finished로 답하면 API 키와 설정이
+// 유효하다는 뜻이고, 아니면 error_message가 온다. (연결 성공만으로는 키를 확인할 수 없고, 오디오가 전혀
+// 없으면 정상 키도 400 "No audio received"가 된다)
 static void test_connection(soniox_caption_data *data)
 {
 	stop_test_connection(data);
@@ -805,24 +823,49 @@ static void test_connection(soniox_caption_data *data)
 	data->test_websocket = std::make_unique<ix::WebSocket>();
 	ix::WebSocket *ws = data->test_websocket.get();
 	ws->setUrl(SONIOX_URL);
+	configure_auth(ws, data->settings.api_key);
 	configure_tls(ws);
+	ws->setPingInterval(PING_INTERVAL_SEC); // 응답이 없으면 Close로 끝나도록
 	ws->disableAutomaticReconnection();
 
-	ws->setOnMessageCallback([data, ws](const ix::WebSocketMessagePtr &msg) {
+	// has_result: 결과를 표시한 뒤의 Close가 그 문구를 덮어쓰지 않도록 (WebSocket 스레드에서만 접근)
+	ws->setOnMessageCallback([data, ws, config = build_config_json(data->settings),
+				  has_result = false](const ix::WebSocketMessagePtr &msg) mutable {
 		switch (msg->type) {
 		case ix::WebSocketMessageType::Open:
-			update_text_display(data, "Connected OK!");
-			obs_log(LOG_INFO, "Test connection: OK");
+			ws->send(config);
+			ws->sendBinary(std::string(3200, '\0')); // 16kHz mono s16le 무음 0.1초
+			ws->send("");                            // 스트림 끝 (빈 텍스트 프레임)
+			break;
+		case ix::WebSocketMessageType::Message: {
+			json resp = json::parse(msg->str, nullptr, false);
+			if (has_result || !resp.is_object())
+				break;
+			if (resp.contains("error_message")) {
+				std::string err = resp["error_message"].is_string()
+							  ? resp["error_message"].get<std::string>()
+							  : "unknown error";
+				obs_log(LOG_ERROR, "Test connection failed: %s", err.c_str());
+				update_text_display(data, ("Error: " + err).c_str());
+			} else if (resp.contains("finished")) {
+				obs_log(LOG_INFO, "Test connection: OK");
+				update_text_display(data, "Test OK! API key is valid.");
+			} else {
+				break;
+			}
+			has_result = true;
 			// close()는 비동기 — run 스레드 안에서 호출해도 self-join 없음.
 			// 재연결이 꺼져 있으므로 close 완료 후 run 루프가 스스로 종료된다.
 			ws->close();
 			break;
+		}
 		case ix::WebSocketMessageType::Error:
 			update_text_display(data, ("Error: " + msg->errorInfo.reason).c_str());
 			data->test_running = false;
 			break;
 		case ix::WebSocketMessageType::Close:
-			update_text_display(data, "Test: Disconnected");
+			if (!has_result)
+				update_text_display(data, "Error: connection closed before the test finished");
 			data->test_running = false;
 			break;
 		default:
@@ -839,7 +882,8 @@ static void test_connection(soniox_caption_data *data)
 static void load_settings_into_data(soniox_caption_data *data, obs_data_t *settings)
 {
 	session_config &cfg = data->settings;
-	cfg.api_key = obs_data_get_string(settings, "api_key");
+	// 붙여넣기로 딸려온 공백/줄바꿈 제거 — 그대로 두면 Authorization 헤더가 깨진다
+	cfg.api_key = trim(obs_data_get_string(settings, "api_key"));
 	cfg.language = obs_data_get_string(settings, "language");
 	cfg.secondary_lang = obs_data_get_string(settings, "secondary_lang");
 	cfg.display_mode = parse_display_mode(obs_data_get_string(settings, "display_mode"));
@@ -1025,21 +1069,22 @@ struct language_entry {
 };
 
 static const language_entry LANGUAGES[] = {
-	{"ko", "Korean"},     {"en", "English"},    {"ja", "Japanese"},   {"zh", "Chinese"},
-	{"es", "Spanish"},    {"fr", "French"},     {"de", "German"},     {"af", "Afrikaans"},
+	{"ko", "Korean"},     {"en", "English"},    {"ja", "Japanese"},    {"zh", "Chinese"},
+	{"es", "Spanish"},    {"fr", "French"},     {"de", "German"},      {"af", "Afrikaans"},
 	{"sq", "Albanian"},   {"ar", "Arabic"},     {"az", "Azerbaijani"}, {"eu", "Basque"},
-	{"be", "Belarusian"}, {"bn", "Bengali"},    {"bs", "Bosnian"},    {"bg", "Bulgarian"},
-	{"ca", "Catalan"},    {"hr", "Croatian"},   {"cs", "Czech"},      {"da", "Danish"},
-	{"nl", "Dutch"},      {"et", "Estonian"},   {"fi", "Finnish"},    {"gl", "Galician"},
-	{"el", "Greek"},      {"gu", "Gujarati"},   {"he", "Hebrew"},     {"hi", "Hindi"},
-	{"hu", "Hungarian"},  {"id", "Indonesian"}, {"it", "Italian"},    {"kn", "Kannada"},
-	{"kk", "Kazakh"},     {"lv", "Latvian"},    {"lt", "Lithuanian"}, {"mk", "Macedonian"},
-	{"ms", "Malay"},      {"ml", "Malayalam"},  {"mr", "Marathi"},    {"no", "Norwegian"},
-	{"fa", "Persian"},    {"pl", "Polish"},     {"pt", "Portuguese"}, {"pa", "Punjabi"},
-	{"ro", "Romanian"},   {"ru", "Russian"},    {"sr", "Serbian"},    {"sk", "Slovak"},
-	{"sl", "Slovenian"},  {"sw", "Swahili"},    {"sv", "Swedish"},    {"tl", "Tagalog"},
-	{"ta", "Tamil"},      {"te", "Telugu"},     {"th", "Thai"},       {"tr", "Turkish"},
-	{"uk", "Ukrainian"},  {"ur", "Urdu"},       {"vi", "Vietnamese"}, {"cy", "Welsh"},
+	{"be", "Belarusian"}, {"bn", "Bengali"},    {"bs", "Bosnian"},     {"bg", "Bulgarian"},
+	{"ca", "Catalan"},    {"hr", "Croatian"},   {"cs", "Czech"},       {"da", "Danish"},
+	{"nl", "Dutch"},      {"et", "Estonian"},   {"fi", "Finnish"},     {"gl", "Galician"},
+	{"el", "Greek"},      {"gu", "Gujarati"},   {"he", "Hebrew"},      {"hi", "Hindi"},
+	{"hu", "Hungarian"},  {"is", "Icelandic"},  {"id", "Indonesian"},  {"it", "Italian"},
+	{"kn", "Kannada"},    {"kk", "Kazakh"},     {"lv", "Latvian"},     {"lt", "Lithuanian"},
+	{"mk", "Macedonian"}, {"ms", "Malay"},      {"ml", "Malayalam"},   {"mr", "Marathi"},
+	{"no", "Norwegian"},  {"fa", "Persian"},    {"pl", "Polish"},      {"pt", "Portuguese"},
+	{"pa", "Punjabi"},    {"ro", "Romanian"},   {"ru", "Russian"},     {"sr", "Serbian"},
+	{"sk", "Slovak"},     {"sl", "Slovenian"},  {"su", "Sundanese"},   {"sw", "Swahili"},
+	{"sv", "Swedish"},    {"tl", "Tagalog"},    {"ta", "Tamil"},       {"te", "Telugu"},
+	{"th", "Thai"},       {"tr", "Turkish"},    {"uk", "Ukrainian"},   {"ur", "Urdu"},
+	{"uz", "Uzbek"},      {"vi", "Vietnamese"}, {"cy", "Welsh"},
 };
 
 static void add_language_items(obs_property_t *list)
@@ -1232,6 +1277,17 @@ bool obs_module_load(void)
 
 	obs_log(LOG_INFO, "plugin loaded successfully (version %s)", PLUGIN_VERSION);
 	return true;
+}
+
+// OBS의 text-freetype2는 첫 텍스트 소스를 만들 때 시스템 글꼴 목록을 잠금 없이 전역 변수에 만든다. 글꼴
+// 캐시가 없으면 오래 걸려서, 그 사이 렌더 스레드(미리보기의 간격 표시 글자)도 텍스트 소스를 만들면 OBS가
+// 크래시한다. 렌더링 시작 전인 모듈 로드 시점에 한 번 만들어 초기화를 끝내 둔다.
+void obs_module_post_load(void)
+{
+#ifndef _WIN32
+	obs_source_t *warmup = obs_source_create_private("text_ft2_source_v2", "soniox_font_warmup", nullptr);
+	obs_source_release(warmup);
+#endif
 }
 
 void obs_module_unload(void)

@@ -48,6 +48,8 @@ P=~/soniox-venv/bin/python
 $P tools/e2e/soniox_probe.py .env /tmp/test_ko.wav --translate en   # 전사 + 번역 토큰 순서
 $P tools/e2e/soniox_probe.py .env /tmp/test_ko.wav --idle 35        # keepalive로 35초 무음 유지
 $P tools/e2e/soniox_probe.py .env /tmp/test_ko.wav --bad-key        # 401 에러 응답 형식
+$P tools/e2e/soniox_probe.py .env /tmp/test_ko.wav --auth-only      # 키만 확인 (오디오 전송 없음)
+$P tools/e2e/soniox_probe.py .env /tmp/test_ko.wav --ping           # ping 응답 시간 측정
 ```
 
 출력 형식: `O`=원문 / `T`=번역, `F`=final / `p`=partial.
@@ -67,6 +69,14 @@ $P tools/e2e/soniox_probe.py .env /tmp/test_ko.wav --bad-key        # 401 에러
    - OBS 로그 (macOS: `~/Library/Application Support/obs-studio/logs/`, Windows: `%APPDATA%\obs-studio\logs\`)에서 `[soniox-caption-obs]` 라인
    - `/tmp/shots/*.png` — 자막이 실제로 렌더링되는지 (배경은 남색 color source)
 
+내 OBS 설정을 건드리지 않으려면 별도 홈으로 OBS를 띄웁니다 (macOS). `<홈>/Library/Application Support/obs-studio/`에
+플러그인(`plugins/`)과 `plugin_config/obs-websocket/config.json`(다른 `server_port`)을 넣고, 스크립트에도 같은 `HOME`과 `--port`를 줍니다:
+```bash
+open -n -g -a OBS --env CFFIXED_USER_HOME=<홈> --env HOME=<홈> --args --multi --disable-updater
+HOME=<홈> $P tools/e2e/obs_e2e.py .env /tmp/test_ko.wav /tmp/shots --mode both --port 4471
+```
+시험용 홈의 장면 모음에는 API 키가 평문으로 남을 수 있으니 끝나면 지웁니다.
+
 시작 시 나오는 `RemoveInput ... code 600` 에러는 이전 테스트 잔여물 정리 시도라 무시해도 됩니다.
 
 ### 전체 시나리오가 검증하는 것
@@ -75,6 +85,6 @@ $P tools/e2e/soniox_probe.py .env /tmp/test_ko.wav --bad-key        # 401 에러
 |---|---|---|
 | 1 | 캡션 시작 → 음성 재생, 8초 시점 Test 버튼 3회 | 자막/번역 표시, 로그 `Test connection ignored` |
 | 2 | 음성 종료 후 30초 무음 → 재생 | `WS closed` 없음, 재생 후 다시 전사 |
-| 3 | 정지 후 Test 5회 연타, Test 직후 소스 삭제 | 크래시 없음 |
-| 4 | 잘못된 키로 시작, 12초 대기 | 401 에러 1회, 재연결 없음 |
+| 3 | 정지 후 Test 5회 연타, Test 직후 소스 삭제 | `Test OK! API key is valid.` 표시, 크래시 없음 |
+| 4 | 잘못된 키로 Test, 이어서 시작 후 12초 대기 | 둘 다 `Error: Incorrect API key` 표시, 재연결 없음 |
 | 5 | Start/Stop 6회 연타 후 소스 삭제 | 크래시 없음 |

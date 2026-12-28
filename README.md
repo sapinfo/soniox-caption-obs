@@ -26,8 +26,8 @@ Soniox API를 사용한 OBS Studio **실시간 자막 + 번역** 플러그인입
 
 ## 주요 기능
 
-- **실시간 음성→텍스트** (Soniox stt-rt-v4 모델)
-- **실시간 번역** — 말하는 즉시 번역된 자막이 함께 표시 (한↔영, 한↔일, 한↔중 등 7개 언어)
+- **실시간 음성→텍스트** (Soniox stt-rt-v6 모델)
+- **실시간 번역** — 말하는 즉시 번역된 자막이 함께 표시 (한↔영, 한↔일, 한↔중 등 63개 언어)
 - 단축키 지원 (Properties 열지 않고 시작/중지)
 - 네트워크 끊김 시 자동 재연결
 - 한중일(CJK) 폰트 지원
@@ -45,7 +45,8 @@ Soniox API를 사용한 OBS Studio **실시간 자막 + 번역** 플러그인입
 
 | 플랫폼 | 파일 |
 |--------|------|
-| macOS (Apple Silicon) | `soniox-caption-obs-x.x.x-macos-arm64.zip` |
+| macOS (Apple Silicon) | `soniox-caption-obs-x.x.x-macos-arm64.pkg` |
+| macOS (Intel) | `soniox-caption-obs-x.x.x-macos-x86_64.pkg` |
 | Windows | `soniox-caption-obs-x.x.x-windows-x64.zip` |
 | Linux (Ubuntu) | `soniox-caption-obs-x.x.x-x86_64-linux-gnu.deb` |
 
@@ -54,11 +55,10 @@ Soniox API를 사용한 OBS Studio **실시간 자막 + 번역** 플러그인입
 <details>
 <summary><b>macOS</b></summary>
 
-1. `soniox-caption-obs-x.x.x-macos-arm64.zip` 다운로드 후 압축 해제
-2. OBS 메뉴 → **File** → **Show Settings Folder** 클릭
-3. 열린 폴더에서 **plugins** 폴더로 이동
-4. `soniox-caption-obs.plugin` 을 **plugins** 폴더에 복사
-5. OBS Studio 재시작
+1. OBS Studio 종료
+2. Mac에 맞는 `.pkg` 다운로드 (Apple Silicon: `macos-arm64`, Intel: `macos-x86_64`)
+3. pkg 실행. "확인되지 않은 개발자" 경고가 나오면 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**
+4. OBS Studio 실행 → 소스 **+** 목록에 **Soniox Captions** 가 보이면 설치 완료
 
 **제거:** OBS 메뉴 → **File** → **Show Settings Folder** → **plugins** 폴더에서 `soniox-caption-obs.plugin` 삭제
 </details>
@@ -103,8 +103,9 @@ sudo dpkg -i soniox-caption-obs-x.x.x-x86_64-linux-gnu.deb
    - **Language** 선택
    - (선택) **Display Mode** 를 Translation 또는 Both로 바꾸고 **Translate To** 선택
    - (선택) **Caption Hold After Speech** — 말이 끝난 뒤 자막을 유지할 시간 (기본 4초, 0 = 다음 발화까지 유지)
-3. **Start Caption** 클릭
-4. 마이크에 말하면 실시간 자막이 화면에 표시됩니다!
+3. **Test Connection** 을 눌러 `Test OK! API key is valid.` 가 나오는지 확인 (키가 잘못되면 오류 문구가 표시됨)
+4. **Start Caption** 클릭
+5. 마이크에 말하면 실시간 자막이 화면에 표시됩니다!
 
 ### 단축키
 
@@ -121,7 +122,7 @@ sudo dpkg -i soniox-caption-obs-x.x.x-x86_64-linux-gnu.deb
 
 - CMake 3.28+
 - Xcode 16+ (macOS) / Visual Studio 2022 (Windows) / GCC 12+ (Linux)
-- OpenSSL (macOS: `brew install openssl`)
+- OpenSSL 개발 패키지 (Linux만 — macOS/Windows는 자동 다운로드되는 mbedTLS 사용)
 
 ### macOS
 

@@ -27,7 +27,7 @@ include(FetchContent)
 FetchContent_Declare(
   ixwebsocket
   GIT_REPOSITORY https://github.com/machinezone/IXWebSocket.git
-  GIT_TAG        v11.4.5
+  GIT_TAG        v13.0.0
   GIT_SHALLOW    TRUE
 )
 set(USE_TLS ON CACHE BOOL "" FORCE)

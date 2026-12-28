@@ -1,6 +1,6 @@
 """End-to-end test of the Soniox caption plugin through obs-websocket.
 
-Usage: python obs_e2e.py <env_file> <wav> <shots_dir> [--mode both|original|translation] [--quick]
+Usage: python obs_e2e.py <env_file> <wav> <shots_dir> [--mode both|original|translation] [--quick] [--port N]
 API key is read from env_file and never printed. See tools/e2e/README.md.
 Requires OBS running with obs-websocket enabled (Tools > WebSocket Server Settings).
 Creates and uses a separate "SonioxTest" scene collection, then switches back.
@@ -48,10 +48,10 @@ def ws_password():
     return json.load(open(p, encoding="utf-8"))["server_password"]
 
 
-def connect():
+def connect(port):
     for _ in range(60):
         try:
-            return obs.ReqClient(host="localhost", port=4455, password=ws_password(), timeout=15)
+            return obs.ReqClient(host="localhost", port=port, password=ws_password(), timeout=15)
         except Exception:
             time.sleep(1)
     raise SystemExit("could not connect to obs-websocket")
@@ -89,10 +89,11 @@ def main():
     ap.add_argument("shots")
     ap.add_argument("--mode", default="both")
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--port", type=int, default=4455)
     a = ap.parse_args()
     key = load_key(a.env)
 
-    cl = connect()
+    cl = connect(a.port)
     v = cl.get_version()
     log(f"OBS {v.obs_version}, websocket {v.obs_web_socket_version}")
     kinds = cl.get_input_kind_list(False).input_kinds
@@ -185,7 +186,7 @@ def main():
         press(cl, "test_connection")
         time.sleep(0.15)
     time.sleep(3)
-    log(f"after test spam; shot {sh.shot('test')}")
+    log(f"after test spam; shot {sh.shot('test')} (expect 'Test OK! API key is valid.')")
     press(cl, "test_connection")
     time.sleep(0.05)
     cl.remove_input(CAP)  # destroy while a test socket is connecting
@@ -199,6 +200,9 @@ def main():
                     {"api_key": "invalid_key_for_test", "audio_source": AUDIO, "language": "ko",
                      "display_mode": "original"}, True)
     time.sleep(1)
+    press(cl, "test_connection")
+    time.sleep(3)
+    log(f"bad key test shot {sh.shot('badkey_test')} (expect 'Error: Incorrect API key')")
     press(cl, "start_stop")
     time.sleep(12)
     log(f"bad key shot {sh.shot('badkey')}")

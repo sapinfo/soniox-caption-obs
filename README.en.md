@@ -26,8 +26,8 @@ Speak in any language and see both the original captions and translated subtitle
 
 ## Features
 
-- **Real-time speech-to-text** (Soniox stt-rt-v4 model)
-- **Real-time translation** — translated subtitles appear alongside original captions instantly (KO↔EN, KO↔JA, KO↔ZH, and more — 7 languages)
+- **Real-time speech-to-text** (Soniox stt-rt-v6 model)
+- **Real-time translation** — translated subtitles appear alongside original captions instantly (KO↔EN, KO↔JA, KO↔ZH, and more — 63 languages)
 - Hotkey support (start/stop without opening Properties)
 - Auto-reconnect on disconnect
 - CJK font support
@@ -45,7 +45,8 @@ Sign up at [soniox.com](https://soniox.com), register a payment method, add cred
 
 | Platform | File |
 |----------|------|
-| macOS (Apple Silicon) | `soniox-caption-obs-x.x.x-macos-arm64.zip` |
+| macOS (Apple Silicon) | `soniox-caption-obs-x.x.x-macos-arm64.pkg` |
+| macOS (Intel) | `soniox-caption-obs-x.x.x-macos-x86_64.pkg` |
 | Windows | `soniox-caption-obs-x.x.x-windows-x64.zip` |
 | Linux (Ubuntu) | `soniox-caption-obs-x.x.x-x86_64-linux-gnu.deb` |
 
@@ -54,11 +55,10 @@ Sign up at [soniox.com](https://soniox.com), register a payment method, add cred
 <details>
 <summary><b>macOS</b></summary>
 
-1. Download and unzip `soniox-caption-obs-x.x.x-macos-arm64.zip`
-2. In OBS, go to **File** → **Show Settings Folder**
-3. Open the **plugins** folder
-4. Copy `soniox-caption-obs.plugin` into the **plugins** folder
-5. Restart OBS Studio
+1. Quit OBS Studio
+2. Download the `.pkg` for your Mac (Apple Silicon: `macos-arm64`, Intel: `macos-x86_64`)
+3. Run the pkg. If macOS warns about an unidentified developer, go to **System Settings → Privacy & Security → Open Anyway**
+4. Start OBS Studio → **Soniox Captions** in the source **+** list means it is installed
 
 **Uninstall:** In OBS, go to **File** → **Show Settings Folder** → **plugins** folder → delete `soniox-caption-obs.plugin`
 </details>
@@ -103,8 +103,9 @@ Or manually copy to `~/.config/obs-studio/plugins/soniox-caption-obs/`
    - Choose **Language**
    - (Optional) Set **Display Mode** to Translation or Both and pick **Translate To**
    - (Optional) **Caption Hold After Speech** — how long captions stay after speech ends (default 4s, 0 = until next utterance)
-3. Click **Start Caption**
-4. Speak into your microphone — captions appear in real-time!
+3. Click **Test Connection** and check for `Test OK! API key is valid.` (a wrong key shows an error instead)
+4. Click **Start Caption**
+5. Speak into your microphone — captions appear in real-time!
 
 ### Hotkey
 
@@ -121,7 +122,7 @@ Assign a hotkey in **OBS Settings → Hotkeys → Toggle Soniox Captions** to st
 
 - CMake 3.28+
 - Xcode 16+ (macOS) / Visual Studio 2022 (Windows) / GCC 12+ (Linux)
-- OpenSSL (macOS: `brew install openssl`)
+- OpenSSL development package (Linux only — macOS/Windows use the auto-downloaded mbedTLS)
 
 ### macOS
 

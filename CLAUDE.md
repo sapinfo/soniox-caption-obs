@@ -8,7 +8,7 @@ Single-file C++ plugin (`src/plugin-main.cpp`) with WebSocket streaming.
 - **Language**: C++17
 - **Build**: CMake 3.28+ / Xcode (macOS) / VS 2022 (Windows) / Ninja (Linux)
 - **OBS SDK**: 31.1.1 (via buildspec.json auto-download)
-- **Dependencies**: IXWebSocket v11.4.5 (WebSocket), nlohmann/json v3.11.3, TLS: mbedTLS from obs-deps (Windows static / macOS `@rpath` dylib shipped inside OBS.app) / distro OpenSSL (Linux)
+- **Dependencies**: IXWebSocket v13.0.0 (WebSocket), nlohmann/json v3.11.3, TLS: mbedTLS from obs-deps (Windows static / macOS `@rpath` dylib shipped inside OBS.app) / distro OpenSSL (Linux)
 - **Platforms**: macOS (arm64 + x86_64), Windows (x64), Ubuntu (x86_64)
 
 ## Build Commands
@@ -21,6 +21,11 @@ cmake --build --preset macos
 cp -R build_macos/RelWithDebInfo/soniox-caption-obs.plugin \
   ~/Library/Application\ Support/obs-studio/plugins/
 
+# After a version bump or CMakeLists change, re-run `cmake --preset macos` (build alone keeps the old version).
+# After an Xcode/SDK update, configure fails with "non-existent path ... MacOSXxx.sdk": use
+#   cmake --preset macos --fresh
+# and check its exit code — a later build can still "succeed" from the stale project.
+
 # Clean rebuild (after adding/removing source files)
 rm -rf build_macos && cmake --preset macos
 
@@ -31,7 +36,7 @@ cmake --build --preset windows-x64-local
 # Install: copy build_x64/RelWithDebInfo/soniox-caption-obs.dll to
 #   C:\ProgramData\obs-studio\plugins\soniox-caption-obs\bin\64bit\  (OBS must be closed)
 
-# Release (manual — CI does not run automatically)
+# Release (manual — GitHub Actions is disabled)
 # 1. bump version in buildspec.json, build locally on each platform
 # 2. Windows zip: cmake --install build_x64 --prefix <stage> --config RelWithDebInfo,
 #    drop the .pdb, zip <stage>/soniox-caption-obs with forward-slash paths (Python zipfile —
@@ -42,15 +47,19 @@ cmake --build --preset windows-x64-local
 ```
 
 ## CI/CD
-- **Trigger**: Manual only (`workflow_dispatch`). Automatic tag/PR builds were disabled by the owner (not useful) — don't re-enable without asking.
-- **Builds**: macOS arm64 + x86_64 (cross-compile), Windows x64, Ubuntu x86_64
-- **Release**: Automatic draft release on valid semver tag (e.g., `0.1.2`)
-- **Codesigning**: macOS arm64 only (requires Apple Developer secrets)
+- **GitHub Actions is disabled for the whole repository** (owner's decision, 2026-12-27; repo Settings → Actions). The workflow files under `.github/` do not run — don't re-enable without asking
+- **Release**: built locally and published by hand, see the release steps above
+- macOS packages are not signed with a Developer ID; users open them via System Settings → Privacy & Security
+- Intel package: `cmake --preset macos -B <other dir> -DCMAKE_OSX_ARCHITECTURES=x86_64 -DPLUGIN_BUILD_NUMBER=<same as arm64>`; `cmake --install <build dir> --config RelWithDebInfo --prefix <stage>` creates the `.pkg`
 
 ## Key Architecture Decisions
 - Single source file (`plugin-main.cpp`) - all plugin logic in one file
 - Uses OBS built-in text source (`text_ft2_source_v2` / `text_gdiplus`) for rendering
 - Button toggle: use `obs_property_set_description()` in callback (RefreshProperties doesn't re-call get_properties)
+- Auth: API key goes in the `Authorization: Bearer` header of the WebSocket upgrade (`configure_auth`), never in the start message — Soniox refuses `api_key` in the start message from 2027-01-15, so every release ≤0.1.9 stops working then. Model `stt-rt-v6` (v5 is removed 2027-02-01)
+- IXWebSocket must stay ≥ v13: older versions keep unsent audio across a reconnect and send it before the config message, so the server rejects the new session (reproduced with v11.4.5)
+- WebSocket ping every 15s (`PING_INTERVAL_SEC`) detects silently dead connections (15-30s). Don't lower it to 5s: healthy Soniox connections were measured with pongs up to 7.5s late that then recovered, and 5s dropped captions in E2E
+- `obs_module_post_load` creates and releases one ft2 text source (macOS/Linux). OBS's text-freetype2 builds its global font list lazily and without a lock; with no font cache, adding our source while the preview draws spacing-helper labels crashed OBS (2 of 4 fresh profiles, 0 of 12 with the warm-up)
 - Audio: OBS float32 48kHz -> int16 16kHz downsampled -> WebSocket binary to Soniox
 - Font: `obs_properties_add_font()` for system font dialog (face/style/size in one `obs_data_t` object)
 - Text style properties passed through to internal text source (`color1/2`, `outline`, `drop_shadow`, `custom_width`, `word_wrap` for ft2; `color`, `extents`, `outline` for gdiplus)
@@ -68,7 +77,7 @@ cmake --build --preset windows-x64-local
 - macOS TLS uses obs-deps mbedTLS (`@rpath/libmbedtls.dylib`, resolved from OBS.app/Contents/Frameworks). Releases ≤0.1.7 linked Homebrew `/opt/homebrew/opt/openssl@3` and could not load on Macs without it. IXWebSocket's mbedTLS `SYSTEM` CA loading is Windows-only, so the plugin exports keychain anchors (`SecTrustCopyAnchorCertificates` → `SecItemExport` PEM) and passes them as an in-memory CA (`configure_tls`)
 - Built against OBS SDK 31.1.1 (upstream obs-plugintemplate's latest); verified loading and working in OBS 33.0.0
 - Soniox translation tokens arrive in sentence-sized chunks (not word-by-word like STT). Client-side typing effects don't work well — committed protection is the better UX approach
-- Test connection: verifies WebSocket Open only, then immediately closes — no config/auth payload sent (connection success = server reachable). Uses a separate `test_websocket`; ignored while captioning
+- Test connection: sends the real config + 0.1s of silence + end-of-stream; `finished` = key and config valid, `error_message` = shown on screen. The silence is required (no audio at all returns 400 "No audio received"). Uses a separate `test_websocket`; ignored while captioning
 
 ## Important Conventions
 - Version in `buildspec.json` (single source of truth)

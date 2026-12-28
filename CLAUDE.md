@@ -83,4 +83,5 @@ cmake --build --preset windows-x64-local
 - Version in `buildspec.json` (single source of truth)
 - Commit messages: imperative mood, explain "why" not "what"
 - GitHub repo: `sapinfo/soniox-caption-obs`
+- **Remove the plugin from OBS once all testing is done.** The owner (David) does not use this plugin himself, so it must not stay installed in his OBS (macOS: `~/Library/Application Support/obs-studio/plugins/soniox-caption-obs.plugin`, Windows: `C:\ProgramData\obs-studio\plugins\soniox-caption-obs`). Quit OBS first, move only this plugin to the Trash, leave other plugins alone. On macOS prefer the isolated OBS profile in `tools/e2e/README.md`, which never installs into his OBS
 - E2E testing: `tools/e2e/` (Soniox protocol probe + obs-websocket driven OBS test). API key in root `.env` (`SONIOX_API_KEY`, gitignored) — scripts read it, never print it
